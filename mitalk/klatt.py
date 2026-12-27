@@ -121,8 +121,9 @@ class AntiResonator:
         return y
 
 
-def synthesize(frames, const=None):
-    """Render an (n_frames, len(PARAMS)) array of control values to audio."""
+def synthesize(frames, const=None, lens=None):
+    """Render an (n_frames, len(PARAMS)) array of control values to audio.
+    lens: samples per frame (default NWS each); used above 300 wpm."""
     k = dict(CONST, **(const or {}))
     frames = np.asarray(frames, dtype=float)
     rng = Lcg(BURST_SEED)
@@ -133,7 +134,10 @@ def synthesize(frames, const=None):
     casc = [Resonator() for _ in range(5)]
     par = {name: Resonator() for name in ("a2", "a3", "a4", "a5", "a6")}
 
-    out = np.zeros(len(frames) * NWS)
+    if lens is None:
+        lens = [NWS] * len(frames)
+    out = np.zeros(int(sum(lens)))
+    pos = 0
     t0 = 0            # current glottal period in samples (0 = no voicing)
     nper = 0          # position within the current period
     av_lin = avs_lin = 0.0
@@ -142,14 +146,15 @@ def synthesize(frames, const=None):
 
     for fi, p in enumerate(frames):
         P = {name: p[i] for name, i in IX.items()}
+        L = int(lens[fi])
 
         # Voicing source: unit impulses; AV and AVS latch at each impulse
         # (12.1.16) and the next period comes from the F0 then in effect.
-        imp = np.zeros(NWS)
-        g_av = np.empty(NWS)
-        g_avs = np.empty(NWS)
-        modulate = np.ones(NWS)
-        for n in range(NWS):
+        imp = np.zeros(L)
+        g_av = np.empty(L)
+        g_avs = np.empty(L)
+        modulate = np.ones(L)
+        for n in range(L):
             if nper >= t0:
                 if P["f0"] > 0 and P["av"] + P["avc"] > 0:
                     t0 = max(2, int(np.floor(SR / P["f0"] + 0.5)))
@@ -183,14 +188,14 @@ def synthesize(frames, const=None):
         # rise of more than 50 dB, for plosive bursts (12.1.17).
         if P["af"] - prev_af > 50:
             rng = Lcg(BURST_SEED)
-            af_ramp = np.full(NWS, db2lin(P["af"]))
+            af_ramp = np.full(L, db2lin(P["af"]))
         else:
-            af_ramp = np.linspace(db2lin(prev_af), db2lin(P["af"]), NWS,
+            af_ramp = np.linspace(db2lin(prev_af), db2lin(P["af"]), L,
                                   endpoint=False)
-        asp_ramp = np.linspace(db2lin(prev_asp), db2lin(P["asp"]), NWS,
+        asp_ramp = np.linspace(db2lin(prev_asp), db2lin(P["asp"]), L,
                                endpoint=False)
         prev_af, prev_asp = P["af"], P["asp"]
-        noise = (rng.uniforms(NWS * 16).reshape(NWS, 16).sum(axis=1) - 8.0) * modulate
+        noise = (rng.uniforms(L * 16).reshape(L, 16).sum(axis=1) - 8.0) * modulate
 
         # Cascade branch: voicing + aspiration through RNP, RNZ, R1..R5.
         x = voice_d + noise * asp_ramp * K_ASP
@@ -217,6 +222,7 @@ def synthesize(frames, const=None):
             parallel = parallel + sign * par[name].run(fric, f, bw, g)
             sign = -sign
 
-        out[fi * NWS:(fi + 1) * NWS] = cascade + parallel
+        out[pos:pos + L] = cascade + parallel
+        pos += L
 
     return out * db2lin(k["G0"]) / 32767.0

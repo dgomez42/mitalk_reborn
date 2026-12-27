@@ -49,12 +49,13 @@ typedef double KFrame[NKPAR];
 static KFrame *retime_frames(KFrame *fr, int *nframes);
 
 static const char *USAGE =
-    "usage: mitalk [-p] [-r wpm] [-o out.wav] [-v] [-d lexicon.tsv] \"text\"\n"
+    "usage: mitalk [-p] [-r wpm] [--flutter] [-o out.wav] [-v] [-d lexicon.tsv] \"text\"\n"
     "  speaks the text on the default audio device\n"
     "  -p   input is the book's phonemic notation (Table 8-1)\n"
     "  -o   write a WAV file instead of playing\n"
     "  -v   print the PHONO2 transcription and PROSOD durations\n"
     "  -r   speaking rate SPRATE in words per minute, 20..960 (default 180)\n"
+    "  --flutter  keep the 5 Hz perturbation on unaccented syllables (10.5; off by default)\n"
     "  -d   path to lexicon.tsv (default: next to the program, then data/)\n"
     "  --   treat the next argument as text even if it starts with '-'\n";
 
@@ -124,12 +125,15 @@ static int speak_phonemes(const char *line, double **audio, size_t *n, size_t *c
             printf("\n");
         }
     } else {
-        if (*n + (size_t)nframes * NWS > *cap) {
-            *cap = (*n + (size_t)nframes * NWS) * 2;
+        size_t need = (size_t)nframes * NWS;
+        int *lens = rate_frame_lengths(nframes, &need);
+        if (*n + need > *cap) {
+            *cap = (*n + need) * 2;
             *audio = xrealloc(*audio, *cap * sizeof **audio);
         }
-        klatt_synthesize((const double (*)[NKPAR])frames, nframes, *audio + *n);
-        *n += (size_t)nframes * NWS;
+        klatt_synthesize_len((const double (*)[NKPAR])frames, nframes, lens, *audio + *n);
+        *n += need;
+        free(lens);
     }
     free(frames);
     free(f0);
@@ -138,7 +142,7 @@ static int speak_phonemes(const char *line, double **audio, size_t *n, size_t *c
     return 0;
 }
 
-/* Speaking rates beyond PROSOD's 60..300 (RECONSTRUCTION): the 5 ms frames are
+/* Speaking rates below PROSOD's 60 (RECONSTRUCTION): the 5 ms frames are
  * re-timed, as SoftVoice does it.  Each new frame takes the parameters at its
  * own time in the old track, interpolated between the two old frames around
  * it; when frames are dropped (faster), frication and aspiration take the
@@ -149,7 +153,7 @@ static KFrame *retime_frames(KFrame *fr, int *nframes)
     double q = sprate_phonetic() / mitalk_sprate;     /* duration factor */
     int n = *nframes, m, i, k;
     double (*out)[NKPAR];
-    if (q == 1.0 || n < 1) return fr;
+    if (q <= 1.0 || n < 1) return fr;   /* faster: rate_frame_lengths */
     m = (int)floor(n * q + 0.5);
     if (m < 1) m = 1;
     out = xmalloc((size_t)m * sizeof *out);
@@ -177,6 +181,24 @@ static KFrame *retime_frames(KFrame *fr, int *nframes)
     return out;
 }
 
+/* Above 180 wpm (MITalk's own rate) every frame is kept and made shorter
+ * (50 samples times 180/rate, spread so the total is exact), so no intonation or burst is
+ * lost and no frication is smeared into neighbouring vowels. */
+int *rate_frame_lengths(int nframes, size_t *total)
+{
+    double q = sprate_phonetic() / mitalk_sprate;
+    int *len;
+    if (q >= 1.0 || nframes < 1) return NULL;
+    len = xmalloc((size_t)nframes * sizeof *len);
+    *total = 0;
+    for (int i = 0; i < nframes; i++) {
+        len[i] = (int)floor((i + 1) * NWS * q + 0.5) - (int)floor(i * NWS * q + 0.5);
+        if (len[i] < 1) len[i] = 1;
+        *total += len[i];
+    }
+    return len;
+}
+
 int main(int argc, char **argv)
 {
     const char *out = NULL, *input = NULL, *lex = NULL;
@@ -192,6 +214,7 @@ int main(int argc, char **argv)
         } else if (argv[i][0] == '-' && argv[i][1] && looks_like_text(argv[i])) input = argv[i];
         else if (!strcmp(argv[i], "-p")) phonemes = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else if (!strcmp(argv[i], "--flutter")) mitalk_flutter = 1;
         else if (!strcmp(argv[i], "-r") && i + 1 < argc) {
             int r = atoi(argv[++i]);
             if (r < SPRATE_MIN || r > SPRATE_MAX) {

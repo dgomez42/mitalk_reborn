@@ -105,6 +105,15 @@ static double anti_step(AntiReson *z, double x)
 
 void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out)
 {
+    klatt_synthesize_len(frames, nframes, NULL, out);
+}
+
+/* As klatt_synthesize, but frame fi lasts len[fi] samples (NULL: NWS each).
+ * Used for speaking rates above 300 wpm: every frame is kept, only shorter,
+ * so the pitch contour and the noise ramps stay as PHONET made them. */
+void klatt_synthesize_len(const double (*frames)[NKPAR], int nframes, const int *len, double *out)
+{
+    size_t pos = 0;
     Reson rgp = {0}, rgps = {0}, rgs = {0}, rnp = {0}, casc[5], par[5];
     AntiReson rgz = {0}, rnz = {0};
     Rng rng;
@@ -119,6 +128,7 @@ void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out)
 
     for (int fi = 0; fi < nframes; fi++) {
         const double *P = frames[fi];
+        const int L = len ? len[fi] : NWS;
         double af0 = db2lin(prev_af), af1 = db2lin(P[K_AF]);
         double as0 = db2lin(prev_asp), as1 = db2lin(P[K_ASP]);
         int af_jump = P[K_AF] - prev_af > 50;
@@ -142,7 +152,7 @@ void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out)
         if (af_jump)
             rng_seed(&rng, BURST_SEED);   /* same burst waveform every time */
 
-        for (int n = 0; n < NWS; n++) {
+        for (int n = 0; n < L; n++) {
             double imp_av = 0, imp_avs = 0, modulate = 1.0;
             /* Voicing source: AV/AVS latch at each impulse (12.1.16) and
              * scale the impulse entering RGP. */
@@ -173,8 +183,8 @@ void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out)
             for (int k = 0; k < 16; k++)
                 noise += rng_uniform(&rng);
             noise *= modulate;
-            double af_amp = af_jump ? af1 : af0 + (af1 - af0) * n / NWS;
-            double asp_amp = as0 + (as1 - as0) * n / NWS;
+            double af_amp = af_jump ? af1 : af0 + (af1 - af0) * n / L;
+            double asp_amp = as0 + (as1 - as0) * n / L;
 
             /* Cascade branch: voicing + aspiration. */
             double x = voice_d + noise * asp_amp * GAIN_ASP;
@@ -189,7 +199,7 @@ void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out)
                 parallel += sign * reson_step(&par[k], fric);
                 sign = -sign;
             }
-            out[fi * NWS + n] = (x + parallel) * gain_out;
+            out[pos++] = (x + parallel) * gain_out;
         }
         prev_af = P[K_AF];
         prev_asp = P[K_ASP];

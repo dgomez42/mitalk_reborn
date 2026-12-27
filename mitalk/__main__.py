@@ -22,7 +22,8 @@ def speak_phonemes(notation):
     segs = [phonet.Seg(p.sym, p.dur, p.stress) for p in flat]
     tracks, total = phonet.phonet(segs)
     f0_track = f0.contour(flat, words, total)
-    return synthesize(phonet.retime(phonet.frames(tracks, total, f0_track))), flat
+    fr = phonet.retime(phonet.frames(tracks, total, f0_track))
+    return synthesize(fr, lens=phonet.frame_lengths(len(fr))), flat
 
 
 def text_to_phono2(txt):
@@ -42,6 +43,8 @@ def main():
     ap.add_argument("-p", "--phonemes", action="store_true",
                     help="input is in the book's phonemic notation (Table 8-1)")
     ap.add_argument("-o", "--out", help="write a WAV file instead of playing")
+    ap.add_argument("--flutter", action="store_true",
+                    help="keep the 5 Hz perturbation on unaccented syllables (10.5; off by default)")
     ap.add_argument("-r", "--rate", type=int, default=prosod.SPRATE_DEFAULT,
                     help="speaking rate SPRATE in words per minute, 20..960 (default 180)")
     ap.add_argument("-v", "--verbose", action="store_true",
@@ -50,6 +53,7 @@ def main():
     if not prosod.SPRATE_MIN <= args.rate <= prosod.SPRATE_MAX:
         ap.error("rate must be %d..%d" % (prosod.SPRATE_MIN, prosod.SPRATE_MAX))
     prosod.sprate = args.rate
+    f0.FLUTTER = args.flutter
     if args.phonemes:
         lines = [args.input]
         audio, flat = speak_phonemes(args.input)

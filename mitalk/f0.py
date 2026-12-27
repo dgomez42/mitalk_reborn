@@ -18,6 +18,8 @@ UNACCENTED_BUMP = 5.0
 CONT_RISE_BIG, CONT_RISE_SMALL = 16.0, 8.0
 
 
+FLUTTER = False   # 5 Hz unaccented-syllable perturbation (10.5); --flutter
+
 def contour(flat, words, total_ms):
     """Return an F0 track (Hz per ms) for the PROSOD output `flat`."""
     question = bool(words) and words[-1].boundary == ")?"
@@ -175,12 +177,12 @@ def contour(flat, words, total_ms):
             tail += np.linspace(amount, 0, len(tail))
             last_cont = j
 
-    # 5 Hz perturbation about the midpoint of flat or falling unaccented
+    # 5 Hz perturbation about the midpoint (off unless FLUTTER / --flutter) of flat or falling unaccented
     # syllables (10.5).
     accented = {syl_key(n) for _, n in accents}
     for p in voiced:
         lo, hi = p.start, p.start + p.dur
-        if has(p, "syllabic") and syl_key(p) not in accented and hi > lo                 and f0[min(hi, total_ms)] <= f0[lo]:
+        if FLUTTER and has(p, "syllabic") and syl_key(p) not in accented and hi > lo                 and f0[min(hi, total_ms)] <= f0[lo]:
             mid = p.start + p.dur // 2
             bump = UNACCENTED_BUMP * (1 - np.abs(np.arange(lo, hi) - mid) / max(p.dur / 2, 1))
             f0[lo:hi] += bump

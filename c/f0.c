@@ -10,6 +10,8 @@
 #include <math.h>
 #include "mitalk.h"
 
+int mitalk_flutter = 0;   /* --flutter turns the 10.5 perturbation back on */
+
 #define BASE_A 110.0
 #define BASE_B 125.0
 #define PEAK_MAX 190.0
@@ -333,7 +335,7 @@ double *f0_contour(Utterance *u, int total_ms)
 
     /* 5 Hz perturbation about the midpoint of flat or falling unaccented
      * syllables (10.5). */
-    for (int k = 0; k < u->nflat; k++) {
+    for (int k = 0; mitalk_flutter && k < u->nflat; k++) {
         const Phone *p = &u->flat[k];
         if (p->pause)
             continue;

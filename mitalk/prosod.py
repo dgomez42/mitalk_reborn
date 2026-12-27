@@ -21,18 +21,19 @@ INITIAL_SILENCE = 30                                   # Figure 9-1
 
 # Speaking rate SPRATE in words per minute (RECONSTRUCTION; the book, 9.x,
 # gives the range 60..300 and default 180 but no formula).  PROSOD handles
-# 60..300: segments scale with k = 180 / SPRATE (MINDUR a little less),
+# 60..180: segments scale with k = 180 / SPRATE (MINDUR a little less),
 # pauses a lot, and below 150 a short pause goes between a content word and a
-# following function word.  Beyond it (20..960) the synthesizer frames are
-# re-timed (phonet.retime).  180 is unchanged.
-SPRATE_DEFAULT, SPRATE_PH_MIN, SPRATE_PH_MAX = 180, 60, 300
+# following function word.  Faster than 180 the frames are only shortened
+# (phonet.frame_lengths), keeping MITalk's own timing and intonation; slower
+# than 60 they are re-timed (phonet.retime).  20..960 in all; 180 unchanged.
+SPRATE_DEFAULT, SPRATE_PH_MIN, SPRATE_PH_MAX = 180, 60, 180
 SPRATE_MIN, SPRATE_MAX = 20, 960
 RATE_SEG_EXP, RATE_MIN_EXP, RATE_PAUSE_EXP = 1.0, 0.8, 1.5
 sprate = SPRATE_DEFAULT
 
 
 def sprate_phonetic():
-    """SPRATE as PROSOD sees it: 60..300."""
+    """SPRATE as PROSOD sees it: 60..180."""
     return float(min(max(sprate, SPRATE_PH_MIN), SPRATE_PH_MAX))
 
 

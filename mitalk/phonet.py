@@ -692,7 +692,7 @@ def frames(tracks, total_ms, f0_track, step=5):
 
 
 def retime(fr):
-    """Speaking rates beyond PROSOD's 60..300 (RECONSTRUCTION): re-time the
+    """Speaking rates below PROSOD's 60 (RECONSTRUCTION): re-time the
     5 ms frames, as SoftVoice does it.  Each new frame takes the parameters at
     its own time in the old track, interpolated between the two old frames
     around it; when frames are dropped (faster), frication and aspiration take
@@ -703,7 +703,7 @@ def retime(fr):
     from .klatt import PARAMS
     q = prosod.sprate_phonetic() / prosod.sprate
     n = len(fr)
-    if q == 1.0 or n < 1:
+    if q <= 1.0 or n < 1:        # faster: frame_lengths
         return fr
     i_f0, i_af, i_asp = PARAMS.index("f0"), PARAMS.index("af"), PARAMS.index("asp")
     m = max(int(math.floor(n * q + 0.5)), 1)
@@ -724,3 +724,18 @@ def retime(fr):
                 row[i_asp] = max(row[i_asp], fr[j][i_asp])
         out.append(row)
     return out
+
+
+def frame_lengths(nframes):
+    """Above 180 wpm (MITalk's own rate) every frame is kept and made
+    shorter (NWS times 180/rate, spread so the total is exact): no intonation or burst is lost
+    and no frication is smeared into neighbouring vowels.  None otherwise.
+    Same as rate_frame_lengths in c/main.c."""
+    import math
+    from . import prosod
+    from .klatt import NWS
+    q = prosod.sprate_phonetic() / prosod.sprate
+    if q >= 1.0 or nframes < 1:
+        return None
+    return [max(1, int(math.floor((i + 1) * NWS * q + 0.5)) - int(math.floor(i * NWS * q + 0.5)))
+            for i in range(nframes)]

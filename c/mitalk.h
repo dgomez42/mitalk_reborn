@@ -21,6 +21,9 @@ enum kpar { K_AV, K_AVC, K_ASP, K_AF, K_A2, K_A3, K_A4, K_A5, K_A6, K_AB,
 
 /* Render nframes rows of control values to nframes*NWS samples in out. */
 void klatt_synthesize(const double (*frames)[NKPAR], int nframes, double *out);
+void klatt_synthesize_len(const double (*frames)[NKPAR], int nframes, const int *len, double *out);
+int *rate_frame_lengths(int nframes, size_t *total);   /* NULL unless above 180 wpm */
+extern int mitalk_flutter;   /* 5 Hz unaccented-syllable perturbation (10.5); off by default */
 
 /* Portable noise generator shared with the Python version (LCG). */
 typedef struct { unsigned int state; } Rng;
@@ -66,17 +69,19 @@ int prosod_parse(const char *notation, Utterance *u);
 /* Rules 1-11; fills u->flat (with leading/trailing silences). */
 void prosod_durations(Utterance *u);
 /* Speaking rate (RECONSTRUCTION, 9.x "Speaking rate"): SPRATE in words per
- * minute.  60..300 is the book's own range, handled by PROSOD (segments a
- * little, pauses a lot, and a pause between a content word and a following
- * function word below 150); beyond it, down to 20 and up to 960, the
- * synthesizer frames are re-timed (main.c).  180 (default) is unchanged. */
+ * minute.  60..180 is handled by PROSOD (segments a little, pauses a lot,
+ * and a pause between a content word and a following function word below
+ * 150).  Faster than 180 the frames are only shortened, so MITalk's own
+ * timing and intonation are kept whole (PROSOD speeding up toward the book's
+ * 300 made consonants and aspiration dominate); slower than 60 they are
+ * re-timed.  20..960 in all (main.c).  180 (default) is unchanged. */
 extern int mitalk_sprate;
 #define SPRATE_DEFAULT 180
 #define SPRATE_PH_MIN 60
-#define SPRATE_PH_MAX 300
+#define SPRATE_PH_MAX 180
 #define SPRATE_MIN 20
 #define SPRATE_MAX 960
-double sprate_phonetic(void);   /* SPRATE as PROSOD sees it: 60..300 */
+double sprate_phonetic(void);   /* SPRATE as PROSOD sees it: 60..180 */
 
 /* ------------------------------------------------------------------- f0 */
 /* F0 per millisecond, total_ms+1 values (caller frees). */
