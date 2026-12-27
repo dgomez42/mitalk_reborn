@@ -65,6 +65,18 @@ void utt_free(Utterance *u);
 int prosod_parse(const char *notation, Utterance *u);
 /* Rules 1-11; fills u->flat (with leading/trailing silences). */
 void prosod_durations(Utterance *u);
+/* Speaking rate (RECONSTRUCTION, 9.x "Speaking rate"): SPRATE in words per
+ * minute.  60..300 is the book's own range, handled by PROSOD (segments a
+ * little, pauses a lot, and a pause between a content word and a following
+ * function word below 150); beyond it, down to 20 and up to 960, the
+ * synthesizer frames are re-timed (main.c).  180 (default) is unchanged. */
+extern int mitalk_sprate;
+#define SPRATE_DEFAULT 180
+#define SPRATE_PH_MIN 60
+#define SPRATE_PH_MAX 300
+#define SPRATE_MIN 20
+#define SPRATE_MAX 960
+double sprate_phonetic(void);   /* SPRATE as PROSOD sees it: 60..300 */
 
 /* ------------------------------------------------------------------- f0 */
 /* F0 per millisecond, total_ms+1 values (caller frees). */

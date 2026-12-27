@@ -12,6 +12,7 @@
  *   --dump-audio    print raw samples (one per line, %.9g)
  */
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -44,12 +45,16 @@ static int looks_like_text(const char *a)
     return strchr(a, ' ') || isdigit((unsigned char)a[1]) || a[1] == '$' || a[1] == '.';
 }
 
+typedef double KFrame[NKPAR];
+static KFrame *retime_frames(KFrame *fr, int *nframes);
+
 static const char *USAGE =
-    "usage: mitalk [-p] [-o out.wav] [-v] [-d lexicon.tsv] \"text\"\n"
+    "usage: mitalk [-p] [-r wpm] [-o out.wav] [-v] [-d lexicon.tsv] \"text\"\n"
     "  speaks the text on the default audio device\n"
     "  -p   input is the book's phonemic notation (Table 8-1)\n"
     "  -o   write a WAV file instead of playing\n"
     "  -v   print the PHONO2 transcription and PROSOD durations\n"
+    "  -r   speaking rate SPRATE in words per minute, 20..960 (default 180)\n"
     "  -d   path to lexicon.tsv (default: next to the program, then data/)\n"
     "  --   treat the next argument as text even if it starts with '-'\n";
 
@@ -111,6 +116,7 @@ static int speak_phonemes(const char *line, double **audio, size_t *n, size_t *c
     double *f0 = f0_contour(&u, total);
     int nframes;
     double (*frames)[NKPAR] = phonet_frames(&tr, total, f0, &nframes);
+    frames = retime_frames(frames, &nframes);
     if (dump == DUMP_FRAMES) {
         for (int i = 0; i < nframes; i++) {
             for (int k = 0; k < NKPAR; k++)
@@ -132,6 +138,45 @@ static int speak_phonemes(const char *line, double **audio, size_t *n, size_t *c
     return 0;
 }
 
+/* Speaking rates beyond PROSOD's 60..300 (RECONSTRUCTION): the 5 ms frames are
+ * re-timed, as SoftVoice does it.  Each new frame takes the parameters at its
+ * own time in the old track, interpolated between the two old frames around
+ * it; when frames are dropped (faster), frication and aspiration take the
+ * loudest of the frames it covers, so no burst falls away.  Pitch does not
+ * glide into or out of voicelessness. */
+static KFrame *retime_frames(KFrame *fr, int *nframes)
+{
+    double q = sprate_phonetic() / mitalk_sprate;     /* duration factor */
+    int n = *nframes, m, i, k;
+    double (*out)[NKPAR];
+    if (q == 1.0 || n < 1) return fr;
+    m = (int)floor(n * q + 0.5);
+    if (m < 1) m = 1;
+    out = xmalloc((size_t)m * sizeof *out);
+    for (i = 0; i < m; i++) {
+        double t = (i + 0.5) / q - 0.5, a;
+        int j0, j1;
+        if (t < 0) t = 0;
+        if (t > n - 1) t = n - 1;
+        j0 = (int)floor(t); j1 = j0 + 1 < n ? j0 + 1 : j0; a = t - j0;
+        for (k = 0; k < NKPAR; k++)
+            out[i][k] = fr[j0][k] + (fr[j1][k] - fr[j0][k]) * a;
+        if (fr[j0][K_F0] <= 0 || fr[j1][K_F0] <= 0)
+            out[i][K_F0] = a < 0.5 ? fr[j0][K_F0] : fr[j1][K_F0];
+        if (q < 1.0) {
+            int s = (int)floor(i / q), e = (int)floor((i + 1) / q);
+            if (e > n) e = n;
+            for (j0 = s; j0 < e; j0++) {
+                if (fr[j0][K_AF] > out[i][K_AF]) out[i][K_AF] = fr[j0][K_AF];
+                if (fr[j0][K_ASP] > out[i][K_ASP]) out[i][K_ASP] = fr[j0][K_ASP];
+            }
+        }
+    }
+    free(fr);
+    *nframes = m;
+    return out;
+}
+
 int main(int argc, char **argv)
 {
     const char *out = NULL, *input = NULL, *lex = NULL;
@@ -147,6 +192,14 @@ int main(int argc, char **argv)
         } else if (argv[i][0] == '-' && argv[i][1] && looks_like_text(argv[i])) input = argv[i];
         else if (!strcmp(argv[i], "-p")) phonemes = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else if (!strcmp(argv[i], "-r") && i + 1 < argc) {
+            int r = atoi(argv[++i]);
+            if (r < SPRATE_MIN || r > SPRATE_MAX) {
+                fprintf(stderr, "mitalk: rate must be %d..%d\n", SPRATE_MIN, SPRATE_MAX);
+                return 2;
+            }
+            mitalk_sprate = r;
+        }
         else if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "-d") && i + 1 < argc) lex = argv[++i];
         else if (!strcmp(argv[i], "--dump-phono2")) dump = DUMP_PHONO2;

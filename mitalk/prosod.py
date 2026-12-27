@@ -19,6 +19,29 @@ PUNCT = {",", ".", ")?", ")N", ")C", ")P"}
 PAUSING = {",": 200, ")C": 200, ".": 400, ")?": 400}  # Rule 1 / Figure 9-1
 INITIAL_SILENCE = 30                                   # Figure 9-1
 
+# Speaking rate SPRATE in words per minute (RECONSTRUCTION; the book, 9.x,
+# gives the range 60..300 and default 180 but no formula).  PROSOD handles
+# 60..300: segments scale with k = 180 / SPRATE (MINDUR a little less),
+# pauses a lot, and below 150 a short pause goes between a content word and a
+# following function word.  Beyond it (20..960) the synthesizer frames are
+# re-timed (phonet.retime).  180 is unchanged.
+SPRATE_DEFAULT, SPRATE_PH_MIN, SPRATE_PH_MAX = 180, 60, 300
+SPRATE_MIN, SPRATE_MAX = 20, 960
+RATE_SEG_EXP, RATE_MIN_EXP, RATE_PAUSE_EXP = 1.0, 0.8, 1.5
+sprate = SPRATE_DEFAULT
+
+
+def sprate_phonetic():
+    """SPRATE as PROSOD sees it: 60..300."""
+    return float(min(max(sprate, SPRATE_PH_MIN), SPRATE_PH_MAX))
+
+
+def _rate_pause(dur):
+    k = SPRATE_DEFAULT / sprate_phonetic()
+    if k == 1.0:
+        return dur
+    return int(math.ceil(dur * k ** RATE_PAUSE_EXP / 5.0) * 5)
+
 # Legal word-initial consonant clusters, used for consonant stress (sec. 8.4).
 # RECONSTRUCTION: the book cites the notion without listing the clusters.
 _ONSET2 = {
@@ -139,9 +162,15 @@ def durations(words):
             flat.append(p)
         pause = PAUSING.get(w.boundary)
         if pause:
-            flat.append(Phone("SIL", dur=pause, pause=True, word=wi))
+            flat.append(Phone("SIL", dur=_rate_pause(pause), pause=True, word=wi))
+        elif (sprate_phonetic() < 150 and w.content and wi + 1 < len(words)
+              and not words[wi + 1].content):
+            # below 150 wpm: 30 ms at 150 growing to 100 ms at 60
+            s = sprate_phonetic()
+            flat.append(Phone("SIL", dur=int(math.ceil((30 + 70 * (150 - s) / 90) / 5.0) * 5),
+                              pause=True, word=wi))
     if not flat[-1].pause:
-        flat.append(Phone("SIL", dur=PAUSING["."], pause=True))
+        flat.append(Phone("SIL", dur=_rate_pause(PAUSING["."]), pause=True))
 
     phrase_end = _phrase_final_syllables(words)
 
@@ -219,6 +248,10 @@ def durations(words):
                 prcnt *= 0.70
 
         dur = (inhdur - mindur) * prcnt / 100.0 + mindur          # Eq. 1
+        k = SPRATE_DEFAULT / sprate_phonetic()
+        if k != 1.0:
+            dur = ((inhdur - mindur) * prcnt / 100.0 * k ** RATE_SEG_EXP
+                   + mindur * k ** RATE_MIN_EXP)
         # Rule 11: lengthening due to plosive aspiration.
         if (p.stress and (has(p, "vowel") or has(p, "sonorant"))
                 and has(prev, "plosive") and not has(prev, "voiced")):

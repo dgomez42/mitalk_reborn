@@ -689,3 +689,38 @@ def frames(tracks, total_ms, f0_track, step=5):
         else:
             rows[:, j] = tracks.v[out_names.get(name, name)][times]
     return rows
+
+
+def retime(fr):
+    """Speaking rates beyond PROSOD's 60..300 (RECONSTRUCTION): re-time the
+    5 ms frames, as SoftVoice does it.  Each new frame takes the parameters at
+    its own time in the old track, interpolated between the two old frames
+    around it; when frames are dropped (faster), frication and aspiration take
+    the loudest of the frames each new one covers, so no burst falls away.
+    Pitch does not glide into or out of voicelessness.  Same as c/main.c."""
+    import math
+    from . import prosod
+    from .klatt import PARAMS
+    q = prosod.sprate_phonetic() / prosod.sprate
+    n = len(fr)
+    if q == 1.0 or n < 1:
+        return fr
+    i_f0, i_af, i_asp = PARAMS.index("f0"), PARAMS.index("af"), PARAMS.index("asp")
+    m = max(int(math.floor(n * q + 0.5)), 1)
+    out = []
+    for i in range(m):
+        t = (i + 0.5) / q - 0.5
+        t = min(max(t, 0.0), n - 1)
+        j0 = int(math.floor(t))
+        j1 = j0 + 1 if j0 + 1 < n else j0
+        a = t - j0
+        row = [fr[j0][k] + (fr[j1][k] - fr[j0][k]) * a for k in range(len(PARAMS))]
+        if fr[j0][i_f0] <= 0 or fr[j1][i_f0] <= 0:
+            row[i_f0] = fr[j0][i_f0] if a < 0.5 else fr[j1][i_f0]
+        if q < 1.0:
+            s, e = int(math.floor(i / q)), min(int(math.floor((i + 1) / q)), n)
+            for j in range(s, e):
+                row[i_af] = max(row[i_af], fr[j][i_af])
+                row[i_asp] = max(row[i_asp], fr[j][i_asp])
+        out.append(row)
+    return out

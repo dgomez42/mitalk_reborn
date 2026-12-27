@@ -4,6 +4,7 @@ device, or write it to a WAV file with -o.
     python -m mitalk "The old man sat in a rocker."
     python -m mitalk "The old man sat in a rocker." -o out.wav -v
     python -m mitalk -p "F: DH IY C: 'OW LX DD ..."
+    python -m mitalk -r 300 "The old man sat in a rocker."   # speaking rate, wpm
 """
 
 import argparse
@@ -21,7 +22,7 @@ def speak_phonemes(notation):
     segs = [phonet.Seg(p.sym, p.dur, p.stress) for p in flat]
     tracks, total = phonet.phonet(segs)
     f0_track = f0.contour(flat, words, total)
-    return synthesize(phonet.frames(tracks, total, f0_track)), flat
+    return synthesize(phonet.retime(phonet.frames(tracks, total, f0_track))), flat
 
 
 def text_to_phono2(txt):
@@ -41,9 +42,14 @@ def main():
     ap.add_argument("-p", "--phonemes", action="store_true",
                     help="input is in the book's phonemic notation (Table 8-1)")
     ap.add_argument("-o", "--out", help="write a WAV file instead of playing")
+    ap.add_argument("-r", "--rate", type=int, default=prosod.SPRATE_DEFAULT,
+                    help="speaking rate SPRATE in words per minute, 20..960 (default 180)")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="print the PHONO2 transcription and segment durations")
     args = ap.parse_args()
+    if not prosod.SPRATE_MIN <= args.rate <= prosod.SPRATE_MAX:
+        ap.error("rate must be %d..%d" % (prosod.SPRATE_MIN, prosod.SPRATE_MAX))
+    prosod.sprate = args.rate
     if args.phonemes:
         lines = [args.input]
         audio, flat = speak_phonemes(args.input)

@@ -50,6 +50,28 @@ static int is_punct(const char *t)
     return border_index(t) > 0;
 }
 
+int mitalk_sprate = SPRATE_DEFAULT;
+
+double sprate_phonetic(void)
+{
+    int s = mitalk_sprate;
+    if (s < SPRATE_PH_MIN) s = SPRATE_PH_MIN;
+    if (s > SPRATE_PH_MAX) s = SPRATE_PH_MAX;
+    return s;
+}
+
+/* RECONSTRUCTION: the book gives no formula.  Segments change a little with
+ * rate, pauses a lot (Goldman-Eisler); k = 180 / SPRATE. */
+#define RATE_SEG_EXP   1.0     /* the compressible part (INHDUR-MINDUR)*PRCNT */
+#define RATE_MIN_EXP   0.8     /* MINDUR: a little less (calibrated so SPRATE is the wpm) */
+#define RATE_PAUSE_EXP 1.5     /* pauses */
+static int rate_pause(int dur)
+{
+    double k = SPRATE_DEFAULT / sprate_phonetic();
+    if (k == 1.0) return dur;
+    return (int)(ceil(dur * pow(k, RATE_PAUSE_EXP) / 5.0) * 5);
+}
+
 /* Rule 1 / Figure 9-1 pause after a boundary, or 0. */
 static int pausing(const char *b)
 {
@@ -334,10 +356,18 @@ void prosod_durations(Utterance *u)
         }
         int pause = pausing(w->boundary);
         if (pause)
-            add_pause(u, pause, wi);
+            add_pause(u, rate_pause(pause), wi);
+        else if (sprate_phonetic() < 150 && w->content && wi + 1 < u->nwords
+                 && !u->words[wi + 1].content) {
+            /* below 150 wpm: a short pause between a content word and a
+             * following function word (9.x); RECONSTRUCTION: 30 ms at 150
+             * growing to 100 ms at 60 */
+            double s = sprate_phonetic();
+            add_pause(u, (int)(ceil((30 + 70 * (150 - s) / 90) / 5.0) * 5), wi);
+        }
     }
     if (!u->flat[u->nflat - 1].pause)
-        add_pause(u, 400, -1);
+        add_pause(u, rate_pause(400), -1);
 
     /* phone index (into u->phones) of each flat entry */
     int *pidx = xmalloc(u->nflat * sizeof *pidx);
@@ -428,6 +458,12 @@ void prosod_durations(Utterance *u)
         }
 
         double dur = (inhdur - mindur) * prcnt / 100.0 + mindur;     /* Eq. 1 */
+        {
+            double k = SPRATE_DEFAULT / sprate_phonetic();
+            if (k != 1.0)
+                dur = (inhdur - mindur) * prcnt / 100.0 * pow(k, RATE_SEG_EXP)
+                      + mindur * pow(k, RATE_MIN_EXP);
+        }
         /* Rule 11: lengthening due to plosive aspiration. */
         if (p->stress && (has(p, "vowel") || has(p, "sonorant"))
             && has(prev, "plosive") && !has(prev, "voiced"))
